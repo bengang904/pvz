@@ -29,6 +29,17 @@ if(!Module.wasmSoftKeyboardState){
       case"End":state.pendingKeys.push(35);event.preventDefault();break;
     }
   });
+  // 收起输入法后把焦点还给 canvas，避免按键失效
+  input.addEventListener("blur",function(){
+    setTimeout(function(){
+      // 如果焦点已经跑到别的可输入元素，就别管
+      var ae=document.activeElement;
+      if(ae&&(ae.tagName==="INPUT"||ae.tagName==="TEXTAREA")&&ae!==input)return;
+      if(Module.canvas&&typeof Module.canvas.focus==="function"){
+        try{Module.canvas.focus();}catch(e){}
+      }
+    },50);
+  });
   Module.wasmSoftKeyboardState=state
 }
 var state=Module.wasmSoftKeyboardState;
@@ -78,45 +89,160 @@ if(input){
   if(typeof input.blur==="function"){input.blur()}
 }
 
-if(Module.canvas&&typeof Module.canvas.focus==="function"){Module.canvas.focus()}
+if(Module.canvas&&typeof Module.canvas.focus==="function"){setTimeout(function(){try{Module.canvas.focus()}catch(e){}},300)}
 }function WasmPopSoftKeyboardChar(){var state=Module.wasmSoftKeyboardState;if(!state||state.pendingChars.length===0)return 0;return state.pendingChars.shift()}function WasmPopSoftKeyboardKey(){var state=Module.wasmSoftKeyboardState;if(!state||state.pendingKeys.length===0)return 0;return state.pendingKeys.shift()}function WasmHasSoftKeyboardEvents(){var state=Module.wasmSoftKeyboardState;if(!state)return 0;return state.pendingChars.length+state.pendingKeys.length>0?1:0}
 
+
 ;(function(){
-  function wireImeHelper(){
-    if(window.pvzImeBtnWired)return;
-    var btn=document.getElementById("pvz-ime-btn");
-    var input=document.getElementById("pvz-soft-keyboard");
-    if(!btn||!input)return;
-    window.pvzImeBtnWired=true;
-    function doFocus(e){
-      if(e){e.preventDefault();e.stopPropagation();}
-      var state=Module&&Module.wasmSoftKeyboardState;
-      if(state)state.active=true;
-      input.style.pointerEvents="auto";
-      input.style.opacity="0.02";
-      input.style.zIndex="99999";
-      input.style.width="100%";
-      input.style.height="48px";
-      input.style.position="fixed";
-      input.style.top="0";
-      input.style.left="0";
-      try{
-        input.focus({preventScroll:true});
-        if(typeof input.setSelectionRange==="function"){input.setSelectionRange(0,input.value.length||0);}
-      }catch(err){}
-      setTimeout(function(){try{input.focus({preventScroll:true});}catch(e){}},30);
-    }
-    btn.addEventListener("touchstart",doFocus,{passive:false});
-    btn.addEventListener("click",doFocus);
+  var keepFocusUntil = 0;
+  var blurGuardInstalled = false;
+
+  function installBlurGuard(){
+    if(blurGuardInstalled) return;
+    var input = document.getElementById("pvz-soft-keyboard");
+    if(!input) return;
+    blurGuardInstalled = true;
+    input.addEventListener("blur", function(){
+      // If we recently requested keyboard, or soft-keyboard is active, re-focus
+      var state = Module && Module.wasmSoftKeyboardState;
+      var need = (Date.now() < keepFocusUntil) || (state && state.active);
+      if(!need) return;
+      setTimeout(function(){
+        try{
+          if(document.activeElement === input) return;
+          input.style.pointerEvents = "auto";
+          input.focus({preventScroll:true});
+        }catch(e){}
+      }, 10);
+    });
   }
-  if(document.readyState==="loading"){
-    document.addEventListener("DOMContentLoaded",wireImeHelper);
-  }else{
+
+  function forceShowKeyboard(e){
+    if(e){
+      e.preventDefault();
+      e.stopPropagation();
+      if(e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+    var input = document.getElementById("pvz-soft-keyboard");
+    if(!input) return;
+
+    // Mark soft-keyboard active so char sync works
+    var inputEl = input;
+    if(!Module.wasmSoftKeyboardState){
+      var state0 = {active:false, pendingChars:[], pendingKeys:[], lastValue:""};
+      function syncInputValue(){
+        if(!state0.active) return;
+        var nextValue = inputEl.value || "";
+        var prefixLen = 0;
+        while(prefixLen < state0.lastValue.length && prefixLen < nextValue.length && state0.lastValue.charCodeAt(prefixLen) === nextValue.charCodeAt(prefixLen)){ prefixLen++; }
+        for(var i = state0.lastValue.length; i > prefixLen; --i){ state0.pendingKeys.push(8); }
+        for(var j = prefixLen; j < nextValue.length; ++j){
+          var charCode = nextValue.charCodeAt(j);
+          if(charCode > 0){ state0.pendingChars.push(charCode); }
+        }
+        state0.lastValue = nextValue;
+      }
+      inputEl.addEventListener("input", syncInputValue);
+      inputEl.addEventListener("keydown", function(event){
+        if(!state0.active) return;
+        switch(event.key){
+          case "Enter": state0.pendingKeys.push(13); event.preventDefault(); break;
+          case "Escape": state0.pendingKeys.push(27); event.preventDefault(); break;
+          case "Tab": state0.pendingKeys.push(9); event.preventDefault(); break;
+          case "Delete": state0.pendingKeys.push(46); event.preventDefault(); break;
+          case "ArrowLeft": state0.pendingKeys.push(37); event.preventDefault(); break;
+          case "ArrowRight": state0.pendingKeys.push(39); event.preventDefault(); break;
+          case "Home": state0.pendingKeys.push(36); event.preventDefault(); break;
+          case "End": state0.pendingKeys.push(35); event.preventDefault(); break;
+        }
+      });
+      Module.wasmSoftKeyboardState = state0;
+    }
+    var state = Module.wasmSoftKeyboardState;
+    state.active = true;
+    state.pendingChars.length = 0;
+    state.pendingKeys.length = 0;
+    state.lastValue = "";
+    inputEl.value = "";
+
+    // Prepare input for iOS
+    input.style.position = "fixed";
+    input.style.top = "0";
+    input.style.left = "0";
+    input.style.width = "100%";
+    input.style.height = "48px";
+    input.style.opacity = "0.02";
+    input.style.zIndex = "99999";
+    input.style.pointerEvents = "auto";
+    input.style.fontSize = "16px";
+    input.style.color = "transparent";
+    input.style.background = "transparent";
+    input.style.caretColor = "transparent";
+    input.style.webkitTextFillColor = "transparent";
+
+    // Prevent canvas from stealing focus for a while
+    keepFocusUntil = Date.now() + 4000;
+    installBlurGuard();
+
+    // Temporarily make canvas not take focus
+    var canvas = Module && Module.canvas;
+    var prevTabIndex = null;
+    if(canvas){
+      prevTabIndex = canvas.getAttribute("tabindex");
+      canvas.setAttribute("tabindex", "-1");
+      // prevent next mouse/touch from focusing canvas
+      var blockOnce = function(ev){
+        if(Date.now() < keepFocusUntil){
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      };
+      canvas.addEventListener("mousedown", blockOnce, true);
+      canvas.addEventListener("touchstart", blockOnce, true);
+      setTimeout(function(){
+        canvas.removeEventListener("mousedown", blockOnce, true);
+        canvas.removeEventListener("touchstart", blockOnce, true);
+        if(prevTabIndex !== null) canvas.setAttribute("tabindex", prevTabIndex);
+        else canvas.setAttribute("tabindex", "0");
+      }, 1500);
+    }
+
+    try{
+      input.focus({preventScroll:true});
+      if(typeof input.setSelectionRange === "function"){
+        input.setSelectionRange(0, input.value.length || 0);
+      }
+    }catch(err){}
+
+    // Multiple re-focus attempts for stubborn iOS
+    setTimeout(function(){ try{ input.focus({preventScroll:true}); }catch(e){} }, 20);
+    setTimeout(function(){ try{ input.focus({preventScroll:true}); }catch(e){} }, 80);
+    setTimeout(function(){ try{ input.focus({preventScroll:true}); }catch(e){} }, 200);
+  }
+
+  function wireImeHelper(){
+    if(window.pvzImeBtnWired) return;
+    var btn = document.getElementById("pvz-ime-btn");
+    if(!btn) return;
+    window.pvzImeBtnWired = true;
+    btn.addEventListener("touchstart", forceShowKeyboard, {passive:false, capture:true});
+    btn.addEventListener("touchend", function(e){
+      e.preventDefault();
+      e.stopPropagation();
+    }, {passive:false, capture:true});
+    btn.addEventListener("mousedown", forceShowKeyboard, true);
+    btn.addEventListener("click", forceShowKeyboard, true);
+  }
+
+  if(document.readyState === "loading"){
+    document.addEventListener("DOMContentLoaded", wireImeHelper);
+  } else {
     wireImeHelper();
   }
-  setTimeout(wireImeHelper,500);
-  setTimeout(wireImeHelper,2000);
+  setTimeout(wireImeHelper, 300);
+  setTimeout(wireImeHelper, 1500);
 })();
+
 
 
 ;(function(){
@@ -126,11 +252,19 @@ if(Module.canvas&&typeof Module.canvas.focus==="function"){Module.canvas.focus()
     if(!canvas || canvas._pvzSoftKbTouchSetup) return;
     canvas._pvzSoftKbTouchSetup = true;
     function tryRefocus(e){
-      var state = Module.wasmSoftKeyboardState;
-      if(!state || !state.active) return;
       var input = document.getElementById("pvz-soft-keyboard");
+      var state = Module.wasmSoftKeyboardState;
+      // 如果当前焦点在软键盘上，用户点了游戏区域 = 想回到游戏，把焦点还给 canvas
+      if(input && document.activeElement === input){
+        try{ input.blur(); }catch(err){}
+        if(Module.canvas && typeof Module.canvas.focus === "function"){
+          try{ Module.canvas.focus(); }catch(err){}
+        }
+        return;
+      }
+      // 仅在游戏处于文本输入状态时，才再次 focus 软键盘（用于继续输入）
+      if(!state || !state.active) return;
       if(!input) return;
-      // Keep gesture context: focus immediately
       try{
         input.style.pointerEvents = "auto";
         input.focus({preventScroll:true});
