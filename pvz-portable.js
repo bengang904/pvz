@@ -52,8 +52,7 @@ input.style.background="transparent";
 input.style.caretColor="transparent";
 input.style.webkitTextFillColor="transparent";
 // Show helper bar for iOS / touch devices
-var btn=document.getElementById("pvz-ime-btn");
-if(btn){btn.style.display="flex"}
+
 try{
   input.focus({preventScroll:true});
   if(typeof input.setSelectionRange==="function"){input.setSelectionRange(0,0)}
@@ -78,8 +77,7 @@ if(input){
   input.style.height="1px";
   if(typeof input.blur==="function"){input.blur()}
 }
-var btn=document.getElementById("pvz-ime-btn");
-if(btn){btn.style.display="none"}
+
 if(Module.canvas&&typeof Module.canvas.focus==="function"){Module.canvas.focus()}
 }function WasmPopSoftKeyboardChar(){var state=Module.wasmSoftKeyboardState;if(!state||state.pendingChars.length===0)return 0;return state.pendingChars.shift()}function WasmPopSoftKeyboardKey(){var state=Module.wasmSoftKeyboardState;if(!state||state.pendingKeys.length===0)return 0;return state.pendingKeys.shift()}function WasmHasSoftKeyboardEvents(){var state=Module.wasmSoftKeyboardState;if(!state)return 0;return state.pendingChars.length+state.pendingKeys.length>0?1:0}
 
